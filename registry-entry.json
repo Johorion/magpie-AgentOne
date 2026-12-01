@@ -1,0 +1,11 @@
+{
+  "package": "@johorionmagpie-agentone",
+  "name": "magpie-AgentOne",
+  "providers": [
+    "agentone"
+  ],
+  "summary": {
+    "en": "Browser device code, or the token already stored by a signed-in AgentOne desktop on this machine (Windows credential store, macOS Keychain, Linux Secret Service). One model, agent-one-auto, routed server-side.",
+    "zh": "设备码走浏览器，或从本机已登录的 AgentOne 客户端取令牌（Windows 凭据管理器 / macOS 钥匙串 / Linux Secret Service）；模型只有 agent-one-auto，路由在服务端。"
+  }
+}
