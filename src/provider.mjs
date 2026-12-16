@@ -43,8 +43,8 @@ export function modelEntry() {
       reasoning: true,
       toolcall: true,
       attachment: true,
-      input: { text: true, image: true, pdf: true },
-      output: { text: true },
+      input: { text: true, image: true, audio: false, video: false, pdf: true },
+      output: { text: true, image: false, audio: false, video: false, pdf: false },
     },
     cost: { input: 0, output: 0, cache: { read: 0, write: 0 } },
   }

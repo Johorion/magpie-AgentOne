@@ -6,7 +6,7 @@ import { AgentOneAuthPlugin } from "../index.mjs"
 
 const TOKEN = "TESTONLYaaaaaaaaaaaaaaaaaaaaaaaa"
 const SESSION = {
-  session: { expiresAt: "2026-12-06T06:20:08.668Z" },
+  session: { expiresAt: new Date(Date.now() + 7 * 86_400_000).toISOString() },
   user: { id: "user_test_0000000000000000000001", email: "someone@example.com", name: "白九" },
 }
 
@@ -50,7 +50,7 @@ test("三种登录方式都在，且都是 oauth/api", async () => {
   const labels = pluginInstance.auth.methods.map((m) => `${m.type}:${m.label}`)
   assert.equal(labels.length, 3)
   assert.ok(labels[0].startsWith("oauth:浏览器登录"))
-  assert.ok(labels[1].startsWith("oauth:本机导入"))
+  assert.ok(labels[1].startsWith("oauth:从本机导入"))
   assert.ok(labels[2].startsWith("api:"))
   assert.equal(pluginInstance.auth.provider, "agentone")
   assert.ok(pluginInstance.auth.icon.startsWith("data:image/svg+xml;base64,"))
@@ -138,7 +138,7 @@ test("token 失效时登录失败而不是静默成功", async () => {
   assert.match(result.error, /已经失效/)
 })
 
-test("loader：给 baseURL / apiKey / UA，并把 model 收敛到 agent-one-auto", async () => {
+test("loader：给 baseURL / apiKey / UA，并归一已知 provider 前缀", async () => {
   const fetchImpl = router({ "chat/completions": () => jsonResponse({ choices: [] }) })
   const pluginInstance = await plugin(fetchImpl)
   const loaded = await pluginInstance.auth.loader(async () => ({ access: TOKEN }))
@@ -154,21 +154,24 @@ test("loader：给 baseURL / apiKey / UA，并把 model 收敛到 agent-one-auto
   assert.equal(fetchImpl.calls[0].body.model, "agent-one-auto")
 })
 
-test("loader：不认识的模型直接 404（别让宿主去试）", async () => {
-  const fetchImpl = router({})
+test("loader：未知模型原样交给上游判定（不本地 404、不强制改 model）", async () => {
+  const fetchImpl = router({
+    "chat/completions": () => jsonResponse({ error: { message: 'Model unavailable. Switch to "AgentOne Auto"', type: "invalid_request_error" } }, 400),
+  })
   const pluginInstance = await plugin(fetchImpl)
   const loaded = await pluginInstance.auth.loader(async () => ({ access: TOKEN }))
   const res = await loaded.fetch("https://www.agent-one.dev/api/openai-compat/v1/chat/completions", {
     method: "POST",
     body: JSON.stringify({ model: "gpt-5", messages: [] }),
+    headers: { "content-type": "application/json" },
   })
-  assert.equal(res.status, 404)
-  const payload = await res.json()
-  assert.equal(payload.error.code, "model_not_found")
-  assert.equal(fetchImpl.calls.length, 0)
+  assert.equal(fetchImpl.calls.length, 1)
+  assert.equal(fetchImpl.calls[0].body.model, "gpt-5")
+  assert.equal(res.status, 400)
+  assert.match((await res.json()).error.message, /Model unavailable/)
 })
 
-test("loader：上游 400 Model unavailable 翻成 404", async () => {
+test("loader：上游 400 原样透传，不改写成 404", async () => {
   const fetchImpl = router({
     "chat/completions": () =>
       jsonResponse({ error: { message: 'Model unavailable. Switch to "AgentOne Auto"', type: "invalid_request_error" } }, 400),
@@ -180,8 +183,39 @@ test("loader：上游 400 Model unavailable 翻成 404", async () => {
     body: JSON.stringify({ model: "agent-one-auto", messages: [] }),
     headers: { "content-type": "application/json" },
   })
-  assert.equal(res.status, 404)
+  assert.equal(res.status, 400)
   assert.match((await res.json()).error.message, /Model unavailable/)
+})
+
+test("loader：402 加 kept，裸 401 不加标记头，有登录失效证据才加 expired", async () => {
+  const fetchImpl = router({
+    "chat/completions": (url, init) => {
+      const model = JSON.parse(String(init.body)).model
+      if (model === "pay") return jsonResponse({ error: { message: "insufficient credits" } }, 402)
+      if (model === "bare") return new Response("", { status: 401 })
+      if (model === "expired") return jsonResponse({ error: "session expired" }, 401)
+      return jsonResponse({ choices: [] })
+    },
+  })
+  const pluginInstance = await plugin(fetchImpl)
+  const loaded = await pluginInstance.auth.loader(async () => ({ access: TOKEN }))
+  const call = (model) => loaded.fetch("https://www.agent-one.dev/api/openai-compat/v1/chat/completions", {
+    method: "POST",
+    body: JSON.stringify({ model, messages: [] }),
+    headers: { "content-type": "application/json" },
+  })
+
+  const pay = await call("pay")
+  assert.equal(pay.status, 402)
+  assert.equal(pay.headers.get("x-magpie-sign-in"), "kept")
+
+  const bare = await call("bare")
+  assert.equal(bare.status, 401)
+  assert.equal(bare.headers.get("x-magpie-sign-in"), null)
+
+  const expired = await call("expired")
+  assert.equal(expired.status, 401)
+  assert.equal(expired.headers.get("x-magpie-sign-in"), "expired")
 })
 
 test("loader：没有登录态时 apiKey 为空（让上游自己回 401）", async () => {

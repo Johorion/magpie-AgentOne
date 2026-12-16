@@ -1,9 +1,9 @@
+import { readFileSync } from "node:fs"
 import { createRequire } from "node:module"
 
 import {
   BASE,
   ICON,
-  MODEL_ID,
   PROVIDER,
   PROVIDER_NAME,
   SDK,
@@ -15,10 +15,16 @@ import { requestDeviceCode, waitForDeviceToken } from "./src/device.mjs"
 import { importLocalToken } from "./src/local.mjs"
 import { getSession, successOf, tokenOf, normalizeSecret, looksLikeToken } from "./src/session.mjs"
 import { readUsage } from "./src/credits.mjs"
-import { AgentOneError, CODES, errorResponse, upstreamMessage } from "./src/errors.mjs"
+import { AgentOneError, CODES, isSignInExpiredEvidence } from "./src/errors.mjs"
 import { errorText } from "./src/http.mjs"
 
 const VERSION = createRequire(import.meta.url)("./package.json").version
+
+function withSignIn(res, value) {
+  const headers = new Headers(res.headers)
+  headers.set("x-magpie-sign-in", value)
+  return new Response(res.body, { status: res.status, statusText: res.statusText, headers })
+}
 
 export const AgentOneAuthPlugin = async (_ctx = {}, options = {}) => {
   const fetchImpl = typeof options?.fetch === "function" ? options.fetch : globalThis.fetch
@@ -76,37 +82,27 @@ export const AgentOneAuthPlugin = async (_ctx = {}, options = {}) => {
         }
         if (payload && typeof payload === "object" && typeof payload.model === "string") {
           const wanted = stripModelPrefix(payload.model)
-          if (wanted && wanted !== MODEL_ID) {
-            return errorResponse(
-              "model_not_found",
-              `AgentOne 只有 ${MODEL_ID} 一个模型（收到 ${payload.model}）：它在服务端自动路由到上游模型`,
-              404
-            )
+          if (wanted && wanted !== payload.model) {
+            payload.model = wanted
+            body = JSON.stringify(payload)
           }
-          payload.model = MODEL_ID
-          body = JSON.stringify(payload)
         }
       }
     }
 
     const headers = new Headers(init.headers ?? undefined)
     const res = await fetchImpl(url, { ...init, body, headers })
-
-    if (res.status === 400) {
-      const type = String(res.headers.get("content-type") ?? "")
-      if (type.includes("json")) {
-        const text = await res.text()
-        let said = ""
-        try {
-          said = upstreamMessage(JSON.parse(text))
-        } catch {
-          said = ""
-        }
-        if (/model unavailable/i.test(said)) {
-          return errorResponse("model_not_found", said || "模型不可用", 404)
-        }
-        return new Response(text, { status: 400, headers: res.headers })
+    if (res.status === 402) return withSignIn(res, "kept")
+    if (res.status === 401) {
+      const text = await res.clone().text().catch(() => "")
+      let payload = null
+      try {
+        payload = JSON.parse(text)
+      } catch {
+        payload = null
       }
+      if (!isSignInExpiredEvidence(payload, text)) return res
+      return withSignIn(res, "expired")
     }
     return res
   }
@@ -114,6 +110,7 @@ export const AgentOneAuthPlugin = async (_ctx = {}, options = {}) => {
   return {
     config: async (cfg) => {
       cfg.provider ??= {}
+      const PROVIDER_WEBSITE = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8")).magpie.providers.agentone.website
       cfg.provider[PROVIDER] ??= {
         name: PROVIDER_NAME,
         npm: SDK,
@@ -121,6 +118,7 @@ export const AgentOneAuthPlugin = async (_ctx = {}, options = {}) => {
         models: modelsForConfig(),
         searches: false,
       }
+      cfg.provider[PROVIDER].website ??= PROVIDER_WEBSITE
     },
 
     auth: {

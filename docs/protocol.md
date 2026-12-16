@@ -39,7 +39,7 @@ GET  /api/auth/customer/state Bearer token
 - 每次请求扣 credits（实测 18+8 token 的调用扣 0.4 credits），不是免费模型。
 - 客户端给它标 tool_call / attachment / reasoning，输入模态 text+image+file。
 - cost 给 0 是因为计费在 credits，不是按 token 计价。
-- 上游对未知模型回 400 `Model unavailable`；按 magpie 语义应映射 404。
+- 上游对未知模型回 400 `Model unavailable`；插件原样透传上游状态码与正文，不在本地改写成 404。
 
 ## 登录态
 

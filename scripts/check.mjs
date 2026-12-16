@@ -82,7 +82,7 @@ await check("三种登录方式", () => {
   const index = readText("index.mjs")
   const labels = [...index.matchAll(/label: "([^"]+)"/g)].map((m) => m[1])
   if (labels.length !== 3) throw new Error(`登录方式 ${labels.length} 个：${labels.join(" / ")}`)
-  for (const needle of ["浏览器登录", "本机导入", "session token"]) {
+  for (const needle of ["浏览器登录", "本机导入", "token"]) {
     if (!labels.some((label) => label.includes(needle))) throw new Error(`缺「${needle}」`)
   }
   return labels.join(" / ")

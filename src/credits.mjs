@@ -1,5 +1,6 @@
 import { CUSTOMER_STATE_PATH, ORIGIN, REQUEST_TIMEOUT_MS } from "./provider.mjs"
 import { request } from "./http.mjs"
+import { isSignInExpiredEvidence, upstreamMessage } from "./errors.mjs"
 
 export async function readCustomerState(token, { fetchImpl = globalThis.fetch, origin = ORIGIN, timeout = REQUEST_TIMEOUT_MS } = {}) {
   const res = await request(`${origin}${CUSTOMER_STATE_PATH}`, {
@@ -32,7 +33,11 @@ export function usageFromCustomer(state) {
   const periodEnd = isoOr(sub?.current_period_end ?? meters[0]?.current_period_end)
   const amount = num(sub?.amount)
   const currency = String(sub?.currency ?? "").trim().toUpperCase()
-  const plan = !sub ? "Free" : amount && amount > 0 ? `${currency || "USD"} ${amount}/${sub?.recurring_interval || "mo"}` : "Free"
+  let plan
+  if (sub) {
+    if (amount !== null && amount > 0) plan = `${currency || "USD"} ${amount}/${sub?.recurring_interval || "mo"}`
+    else if (amount === 0) plan = "Free"
+  }
 
   let consumed = 0
   let credited = 0
@@ -78,7 +83,7 @@ export function usageFromCustomer(state) {
   }
 
   return {
-    plan,
+    ...(plan ? { plan } : {}),
     ...(customer.name || customer.email ? { user: String(customer.name || customer.email) } : {}),
     ...(periodEnd ? { until: periodEnd } : {}),
     ...(sub ? { renew: sub.cancel_at_period_end ? "off" : "auto" } : {}),
@@ -95,18 +100,19 @@ function fmt(value) {
 }
 
 export async function readUsage(token, { fetchImpl = globalThis.fetch } = {}) {
-  if (!token) return { windows: [], error: "没有登录态", signIn: "expired" }
+  if (!token) return { windows: [], error: "没有登录态" }
   let res
   try {
     res = await readCustomerState(token, { fetchImpl })
   } catch (error) {
     return { windows: [], error: `读取额度失败：${error?.message ?? error}` }
   }
-  if (res.status === 401 || res.status === 403) {
-    return { windows: [], error: "登录已失效，请重新登录", signIn: "expired" }
-  }
   if (!res.ok || !res.json) {
-    return { windows: [], error: `读取额度失败：HTTP ${res.status}` }
+    const message = upstreamMessage(res.json, res.text) || `HTTP ${res.status}`
+    if (res.status === 401 && isSignInExpiredEvidence(res.json, res.text)) {
+      return { windows: [], error: message, signIn: "expired" }
+    }
+    return { windows: [], error: message }
   }
   try {
     return usageFromCustomer(res.json)

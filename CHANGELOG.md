@@ -20,4 +20,4 @@
 - 模型：`agent-one-auto`（context 100000 / output 32000 / 工具 / 图片 / PDF / 推理）。
 - 额度：`/api/auth/customer/state` → credits 窗口（免费档 100 credits/月）。
 - 续期：没有 refresh_token；只有「本机钥匙串里的 token 变了」这一条路，且必须同一 `uid`。
-- 请求接管：`/api/openai-compat/v1` OpenAI 兼容转发；未知模型直接 404，上游 `Model unavailable` 翻成 404。
+- 请求接管：`/api/openai-compat/v1` OpenAI 兼容转发；未知模型交上游判定，非 2xx 状态码与正文原样透传。

@@ -112,9 +112,9 @@ test("多个 meter：合并 credited/consumed", () => {
   assert.equal(win.used, 10)
 })
 
-test("完全没有 active_subscriptions：plan=Free，没有 renew", () => {
+test("完全没有 active_subscriptions：上游没有套餐证据时不写 plan，也没有 renew", () => {
   const usage = usageFromCustomer({ active_meters: [{ consumed_units: 0, credited_units: 100, balance: 100 }] })
-  assert.equal(usage.plan, "Free")
+  assert.equal("plan" in usage, false)
   assert.equal("renew" in usage, false)
   assert.equal(usage.windows[0].used, 0)
 })
@@ -123,10 +123,17 @@ function jsonResponse(body, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } })
 }
 
-test("readUsage：401 → 标记过期并给 error", async () => {
+test("readUsage：401 有登录失效证据时保留上游文案并标记过期", async () => {
   const usage = await readUsage("token-1234567890abcdef", { fetchImpl: async () => jsonResponse({ error: "unauthorized" }, 401) })
   assert.equal(usage.signIn, "expired")
-  assert.ok(usage.error.includes("登录已失效"))
+  assert.equal(usage.error, "unauthorized")
+  assert.equal(usage.windows.length, 0)
+})
+
+test("readUsage：裸 401 不伪造登录失效文案，不写 signIn", async () => {
+  const usage = await readUsage("token-1234567890abcdef", { fetchImpl: async () => new Response("", { status: 401 }) })
+  assert.equal("signIn" in usage, false)
+  assert.match(usage.error, /HTTP 401/)
   assert.equal(usage.windows.length, 0)
 })
 
